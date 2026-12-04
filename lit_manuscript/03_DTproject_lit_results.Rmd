@@ -530,13 +530,17 @@ ggplot(data_assump, aes(x = factor(Assumption), y = n, fill = Checked)) +
 
 #data.frame(colname = df_check %>% colnames()) %>% mutate(colnum = 1:n()) %>% relocate(colnum)
 df_cake <- df_check %>%
-  select(normality, homoscedasticity, independence, sphericity, linearity, multicollinearity)
+  select(normality, homoscedasticity, independence, linearity, multicollinearity)
 
 # Customize normality column: if normality is not "not reported" -> yes
 df_cake$normality[df_cake$normality != "not reported"] <- "yes"
 
+# Calculate n for the sphericity column (should be only checked with n within factors > 2)
+n_articles_spher <- nrow(data_extract %>%
+  filter(design_within_levels_max > 2))
+
 # Set names for plot titles
-names(df_cake) <- c("Normality","Homoscedasticity", "Independence","Sphericity","Linearity","Multicollinearity")
+names(df_cake) <- c("Normality","Homoscedasticity", "Independence","Linearity","Multicollinearity")
 
 # Prepare the plot data frame
 df_long <- df_cake %>%
@@ -544,13 +548,14 @@ df_long <- df_cake %>%
   group_by(assumption, status) %>%
   summarise(count = n(), .groups = "drop") %>%
   group_by(assumption) %>%
-  mutate(
-    percent = count / sum(count),
+  mutate(percent = 
+    count / sum(count),
     label = paste0(round(percent * 100, digits = 1), "% (", count, ")"),
     ymax = cumsum(percent),
     ymin = lag(ymax, default = 0),
     label_pos = (ymin + ymax) / 2
   )
+
 
 # Function to create pie chart with outer label positions
 create_pie <- function(var_name) {
@@ -688,17 +693,10 @@ ggsave("figures/normality_plot.png", plot = normality_plot, width = 18, height =
 
 ```{r assumptions-sphericity}
 ### Prepare the data
-# Filter and select relevant variables
+# Filter and select relevant variables, drop NAs (only cases in which sphericity was checked)
 #data.frame(colname = data_extract %>% colnames()) %>% mutate(colnum = 1:n()) %>% relocate(colnum)
 df_spher <- data_extract %>%
-  filter(design_within_levels_max > 2)  %>%
-  select(sphericity_how, sphericity_category)
-
-# Total articles that should have for sphericity
-n_articles_spher <- nrow(df_spher)
-
-# Drop NAs
-df_spher <- df_spher %>%
+  select(sphericity_how, sphericity_category) %>%
   drop_na(sphericity_how, sphericity_category)
 
 # Split cell with several entries divided by "," (transform it into long format) and remove NAs
@@ -750,13 +748,56 @@ plot_sphericity_bar <- ggplot(df_bar_spher, aes(x = response, y = n, fill = cate
   )
 
 
+### Pie chart for sphericity assumptions
+# Prepare data for pie chart: SPHERICITY -> only data with within factors > 2
+df_cake_spher <- data_extract %>%
+  filter(design_within_levels_max > 2) %>%
+  select(sphericity)
+  
+
+# Set names for plot titles
+names(df_cake_spher) <- "Sphericity"
+
+# Prepare the plot data frame
+df_long_spher <- df_cake_spher %>%
+  pivot_longer(cols = everything(), names_to = "assumption", values_to = "status") %>%
+  group_by(assumption, status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  group_by(assumption) %>%
+  mutate(percent = 
+    count / sum(count),
+    label = paste0(round(percent * 100, digits = 1), "% (", count, ")"),
+    ymax = cumsum(percent),
+    ymin = lag(ymax, default = 0),
+    label_pos = (ymin + ymax) / 2
+  )
+
+pie_spher <-  ggplot(df_long_spher, aes(ymax = ymax, ymin = ymin, xmax = 1, xmin = 0, fill = status)) +
+    geom_rect(color = "white") +
+    geom_text(
+      aes(x = 1.2, y = label_pos, label = label),
+      size = 3.8, color = "black"
+    ) +
+    coord_polar(theta = "y") +
+    xlim(c(-0.5, 1.5)) +
+    scale_fill_manual(values = c("#F67280","#F8B181" )) + #"#7fcd8d"
+    theme_void(base_size = 14, base_family = lit_font) +
+    theme(
+      legend.position = "right",
+      legend.title = element_blank(),
+      legend.text = element_text(size = 12),
+      plot.title = element_text(face = "bold", size = 18, hjust = 0.5)
+    ) +
+    labs(fill = "Status",
+      title = "Was the sphericity checked?"
+    )
+
+
+
 # Combine pie chart with bar plot
 
-# Delete the title of the pie chart
-pies[[6]] <- pies[[6]] + ggtitle("Was the sphericity checked?")
-
 # Combine the pie chart with the bar chart
-sphericity_plot <- pies[[6]] + plot_sphericity_bar +
+sphericity_plot <- pie_spher + plot_sphericity_bar +
   plot_annotation(
     tag_levels = "A",
     theme = theme(plot.title = element_text(size = 18, face = "bold", hjust = 0.5),
