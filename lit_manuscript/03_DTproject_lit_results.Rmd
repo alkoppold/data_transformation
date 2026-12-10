@@ -254,6 +254,51 @@ ggplot(d, aes(x = ID, y = Measure2, color = Measure, shape = Type, group = ID)) 
 d_trans <- copy(d); id_named_vec_trans <- id_named_vec
 ```
 
+```{r measure-count}
+# Long-Format einmal erstellen (getrennt an ";", Analyse-Hinweise entfernt)
+long <- df %>%
+  pivot_longer(-doi, names_to = "measure", values_to = "trans") %>%
+  separate_rows(trans, sep = ";") %>%
+  mutate(trans = tolower(str_trim(str_remove(trans, "\\s*\\(.*?\\)")))) %>%
+  drop_na(trans)
+
+n_total <- n_distinct(df$doi)
+excl    <- c("raw", "not reported")
+
+# Alle Kennzahlen pro Maß
+stats <- long %>%
+  group_by(measure) %>%
+  summarise(
+    n       = n_distinct(doi),
+    pct     = round(100 * n / n_total, 1),
+    n_types = n_distinct(trans[!trans %in% excl]),
+    n_raw   = n_distinct(doi[trans == "raw"]),
+    n_nr    = n_distinct(doi[trans == "not reported"]),
+    pct_raw = round(100 * n_raw / n, 1),
+    pct_nr  = round(100 * n_nr / n, 1),
+    types   = paste(sort(unique(trans[!trans %in% excl])), collapse = ", ")
+  ) %>%
+  arrange(desc(n))
+stats
+
+# Sätze
+scr <- filter(stats, tolower(measure) == "scr")
+all <- long %>% summarise(n = n_distinct(doi),
+                          raw = n_distinct(doi[trans == "raw"]),
+                          nr  = n_distinct(doi[trans == "not reported"]))
+
+cat(sprintf("SCR was the most frequently used outcome measure, reported in %d of the %d studies (%.1f%%; see Figure 2A).\n",
+            scr$n, n_total, scr$pct),
+    sprintf("Excluding raw and unreported values, the number of distinct transformation types per measure ranged from %d to %d (%s; see Figure 2B).\n",
+            min(stats$n_types), max(stats$n_types),
+            paste0(stats$measure, ": ", stats$n_types, collapse = "; ")),
+    sprintf("In many other studies, no transformation was applied and raw values were used (%d of %d studies, %.1f%%). Notably, a considerable proportion of studies did not report whether data transformations had been applied (%d studies, %.1f%%), making it unclear whether raw or transformed values were analyzed.\n",
+            all$raw, all$n, 100 * all$raw / all$n, all$nr, 100 * all$nr / all$n),
+    sprintf("For SCR: raw values in %d of %d studies (%.1f%%); transformation not reported in %d studies (%.1f%%).\n",
+            scr$n_raw, scr$n, scr$pct_raw, scr$n_nr, scr$pct_nr),
+    sep = "")
+```
+
 
 ```{r range-correction-stackedbar}
 
@@ -509,8 +554,7 @@ data_assump$Checked <- factor(data_assump$Checked,
 
 cols5 <- scico(5, palette = "lipari", begin = 0.05, end = 0.8)
 
-
-ggplot(data_assump, aes(x = factor(Assumption), y = n, fill = Checked)) +
+p_assump <- ggplot(data_assump, aes(x = factor(Assumption), y = n, fill = Checked)) +
   geom_bar(stat = "identity") +
    scale_fill_manual(values = cols5[1:4],      # the 4 factor levels
                     na.value = cols5[5]) +    # NA = the 5th category
@@ -807,88 +851,123 @@ sphericity_plot <- pie_spher + plot_sphericity_bar +
 # Display
 sphericity_plot
 ggsave("figures/sphericity_plot.png", plot = sphericity_plot, width = 18, height = 6, dpi = 300)
+
+giant_plot <- (pies[[5]] | plot_normal_bar | plot_normal_when) / (pie_spher | plot_sphericity_bar | plot_spacer()) / (pies[[1]] | pies[[2]] | pies[[3]] | pies[[4]]) + plot_annotation(tag_levels = "A") & theme(plot.tag = element_text(size = 20, face = "bold"))
+
+ggsave("figures/assumptions_all.png", giant_plot, width = 20, height = 18, dpi = 300, bg = "white")
 ```
 
-```{r stats-models}
-### Create a pie chart for the statistical model
-# Select data
-#data.frame(colname = df_check %>% colnames()) %>% mutate(colnum = 1:n()) %>% select(colnum, everything())
-df_cake_stats <- df_check %>%
-  select(statistical_test)
+```{r statistical-models}
+library(tidyverse)
 
-# Split cell with several entries divided by "," and remove NAs
-vec_stats <- unlist(strsplit(as.vector(df_cake_stats[[1]]), split = ",\\s*"))
-vec_stats <- vec_stats[!is.na(vec_stats)]
+fig_ref <- "see Supplementary Figure 2"
+# Optional: schönere Namen für den Plot (links = Wert in den Daten)
+nice_names <- c()   # z. B. c("ttest" = "t-test", "mixed models" = "mixed model")
 
-### Too many different entries, let's reduce them and name them "other"
-# Count occurrences
-counts_vec_stats <- table(vec_stats)
+# ---- 1) Daten aufbereiten: eine Zeile pro Studie x Modell ---------------------------
+split_clean <- function(x) map(str_split(x, "\\s*[,;]\\s*"), ~ str_trim(.x[!is.na(.x) & str_trim(.x) != ""]))
 
-# Identify entries with counts < 5
-to_other <- names(counts_vec_stats[counts_vec_stats < 5])
+st <- data_extract %>%
+  transmute(study   = row_number(),
+            test    = split_clean(statistical_test),
+            details = split_clean(statistical_test_details)) %>%
+  unnest_longer(test, keep_empty = FALSE) %>%
+  # "other" durch konkretes Modell aus den Details ersetzen
+  mutate(test = if_else(str_to_lower(test) == "other" & lengths(details) > 0,
+                        map_chr(details, ~ paste(.x, collapse = ", ")), test)) %>%
+  select(-details) %>%
+  distinct(study, test)
 
-# Replace those entries with "other"
-vec_stats <- ifelse(vec_stats %in% to_other, "other", vec_stats)
+# ---- 2) Modellfamilien bilden --------------------------------------------------------
+st <- st %>%
+  mutate(t = str_to_lower(test),
+         family = case_when(
+           t == "not reported"                                              ~ "not reported",
+           t == "multiple"                                                  ~ "multiple",
+           str_detect(t, "anova")                                           ~ "ANOVA",
+           str_detect(t, "t-?test")                                         ~ "t-tests",
+           str_detect(t, "mixed|multilevel|hierarchical|growth|estimating") ~ "mixed/multilevel models",
+           str_detect(t, "regression|general linear|correlation")           ~ "regression-based approaches",
+           TRUE                                                             ~ "other"
+         )) %>%
+  select(-t)
 
-# Convert to data frame and process
-df_long_stats <- tibble(Model = vec_stats) %>%
-  count(Model) %>%
-  mutate(
-    percent = n / sum(n),
-    label = paste0(round(percent * 100, 1), "% (", n, ")"),
-    ymax = cumsum(percent),
-    ymin = lag(ymax, default = 0),
-    label_pos = (ymin + ymax) / 2
-  )
+# Kontrolle: welcher Eintrag landet in welcher Familie?
+st %>% count(family, test, sort = TRUE) %>% print(n = Inf)
 
-# Prepare radial positioning of the labels
-df_long_stats <- df_long_stats %>%
-  mutate(
-    angle = 90 - 360 * (label_pos),  # for label rotation
-    hjust = ifelse(angle < -90, 1, 0),  # flip if upside-down
-    angle = ifelse(angle < -90, angle + 180, angle)  # rotate text properly
-  )
+n_total <- nrow(data_extract)
+n_nr    <- n_distinct(st$study[st$family == "not reported"])
+n_mult  <- n_distinct(st$study[st$family == "multiple"])
+n_rep   <- n_distinct(st$study[st$family != "not reported"])
 
-# Plot it
-cake_plot_stats <- ggplot(df_long_stats, aes(ymax = ymax, ymin = ymin, xmax = 1, xmin = 0, fill = Model)) +
-  geom_rect(color = "white") +
-  geom_text(
-    aes(x = 1.05, y = label_pos, label = label, angle = angle, hjust = hjust),
-    size = 3.8,
-    color = "black"
-  ) +
-  coord_polar(theta = "y") +
-  xlim(c(0, 1.5)) +
-  scale_fill_manual(values = pal_lipari(n_lev(df_long_stats$Model))) +
-  theme_void(base_size = 14, base_family = lit_font) +
-  theme(
-    legend.position = "right",
-    legend.title = element_blank(),
-    legend.text = element_text(size = 12),
-    plot.title = element_text(face = "bold", size = 18, hjust = 0.5)
-  ) +
-  labs(fill = "Model", title = "")
+fam <- st %>%
+  filter(!family %in% c("not reported", "multiple")) %>%
+  distinct(study, family) %>%
+  count(family) %>%
+  mutate(pct = 100 * n / n_rep)
+fam
 
-cake_plot_stats
+# ---- 3) Text -------------------------------------------------------------------------
+f  <- function(x) { r <- fam[fam$family == x, ]
+                    if (nrow(r) == 0) "0%, n = 0" else sprintf("%.1f%%, n = %d", r$pct, r$n) }
+ex <- function(x) paste(head(unique(st$test[st$family == x]), 3), collapse = ", ")
 
-# Or a bar plot?
+txt_stats <- sprintf(paste(
+  "The statistical model was reported in %d of %d studies (%.1f%%).",
+  "Analyses were clearly dominated by ANOVA-based approaches (%s), followed by t-tests (%s) and mixed/multilevel models (%s).",
+  "Regression-based approaches (%s) and other methods such as %s (%s combined) were rarely used.",
+  "A further %d studies applied multiple models (%s)."),
+  n_rep, n_total, 100 * n_rep / n_total,
+  f("ANOVA"), f("t-tests"), f("mixed/multilevel models"),
+  f("regression-based approaches"), ex("other"), f("other"),
+  n_mult, fig_ref)
+
+cat(txt_stats, "\n")
+
+# ---- 4) Daten für den Plot (alle Einzelmodelle) ---------------------------------------
+df_long_stats <- st %>%
+  filter(family != "not reported") %>%
+  distinct(study, test) %>%
+  count(test, name = "n") %>%
+  mutate(Model   = coalesce(nice_names[test], test),
+         percent = n / n_rep,
+         label   = sprintf("%.1f%% (%d)", 100 * percent, n)) %>%
+  arrange(desc(n))
+
+# ---- 5) ANOVA-Details für die Legende ------------------------------------------------
+anova_det <- data_extract %>%
+  filter(str_detect(str_to_lower(statistical_test), "anova")) %>%
+  transmute(study = row_number(), details = split_clean(statistical_test_details)) %>%
+  unnest_longer(details, keep_empty = FALSE) %>%
+  distinct(study, details) %>%
+  count(details, sort = TRUE)
+anova_det
+
+max_lines  <- 8
+legend_txt <- paste0(
+  "ANOVA details (n studies)\n",
+  paste0("\u2022 ", head(anova_det$details, max_lines), ": ", head(anova_det$n, max_lines), collapse = "\n"),
+  if (nrow(anova_det) > max_lines) sprintf("\n\u2022 %d further", nrow(anova_det) - max_lines) else ""
+)
+
+# ---- 6) Balkendiagramm ----------------------------------------------------------------
 bar_plot_stats <- ggplot(df_long_stats, aes(x = reorder(Model, n), y = n, fill = Model)) +
   geom_col() +
   geom_text(aes(label = label), hjust = -0.1, size = 3.8) +
-  coord_flip() +
-  scale_fill_manual(values = pal_lipari(n_lev(df_long_stats$Model))) +
-  scale_y_continuous(expand = expansion(mult = c(0, 0.2))) +  
+  annotate("label", x = -Inf, y = Inf, label = legend_txt,
+           hjust = 1, vjust = 0, size = 3.2, lineheight = 0.95,
+           fill = "white", colour = "grey20", family = lit_font) +
+  coord_flip(clip = "off") +
+  scale_fill_manual(values = pal_lipari(nrow(df_long_stats))) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.2))) +
   lit_theme +
-  theme(
-    legend.position = "none",
-    axis.title.y = element_blank()
-  ) + 
-  labs(
-    title = "",
-    y = "Number of studies"
-  )
-
+  theme(legend.position = "none", axis.title.y = element_blank()) +
+  labs(y = "Number of studies")
 bar_plot_stats
+
+dir.create("figures", showWarnings = FALSE)
+ggsave("figures/statistical_models_bar.png", bar_plot_stats,
+       width = 10, height = 7, dpi = 300, bg = "white")
 ```
 
 ### c. Transformation Practices
@@ -898,7 +977,17 @@ specification of data transformation method, rationale, was the transformation a
 the different data transformations (how many studies use raw data?)
 
 ```{r new-sankeyloop}
-library(purrr)
+
+measures <- tibble(
+  name  = c("SCR", "SCL", "startle", "HR", "HRV", "eye", "pupil"),
+  label = c("SCR", "SCL", "EMG startle", "HR", "HRV", "EYE tracking", "PUPIL SIZE"),
+   transf_col = c(43,     44,    42,            39,         40,    45,             46),
+  file  = tolower(name)
+)
+stopifnot(all(measures$name %in% names(data_extract)))
+
+rationale_name <- names(data_extract)[49]   # besser direkt den Spaltennamen eintragen
+rationale_name                              # Kontrolle
 
 # Hilfsfunktion: klassifiziert einen einzelnen Eintrag
 classify_transf <- function(x) {
@@ -976,10 +1065,11 @@ make_sankey2 <- function(label, transf_col, rationale_col = 49, data = data_extr
                      labels = c("Transformation", "Category", "Rationale")) +
     ggtitle(paste0(label, ": Data transformation methods, category and reporting rationale")) +
     lit_theme +
-    theme(legend.position = "none",
-          axis.text.y  = element_blank(),
-          axis.title.x = element_blank(),
-          axis.title.y = element_blank(),
+     theme(legend.position    = "none",
+          axis.text.x        = element_text(size = 20, face = "bold"),
+          axis.text.y        = element_blank(),
+          axis.title.x       = element_blank(),
+          axis.title.y       = element_blank(),
           panel.grid.major.y = element_blank())
 }
 save_plots <- TRUE
@@ -1004,12 +1094,13 @@ for (i in seq_len(nrow(measures))) {
 ```
 
 ```{r sankey-oneplot}
-measures <- data.frame(
-  label      = c("SCR", "SCL", "EMG startle", "HR", "HRV", "EYE tracking", "PUPIL SIZE"),
-  file       = c("scr", "scl", "emgstartle", "hr", "hrv", "eyetrack", "pupil"),
-  transf_col = c(43,     44,    42,            39,         40,    45,             46),
-  stringsAsFactors = FALSE
-)
+
+# measures <- data.frame(
+#   label      = c("SCR", "SCL", "EMG startle", "HR", "HRV", "EYE tracking", "PUPIL SIZE"),
+#   file       = c("scr", "scl", "emgstartle", "hr", "hrv", "eyetrack", "pupil"),
+#   transf_col = c(43,     44,    42,            39,         40,    45,             46),
+#   stringsAsFactors = FALSE
+# )
 
 measures_use <- measures[measures$file != "scr", ]   # drop SCR
 
@@ -1034,7 +1125,6 @@ for (i in seq_len(nrow(measures_use))) {
 combined <- wrap_plots(plots_panel, ncol = 2) +
   plot_annotation(
     tag_levels = "A",
-    title = "Data transformation methods and reporting rationale",
     theme = theme(plot.title = element_text(size = 18, face = "bold", hjust = 0.5),
                   plot.tag   = element_text(size = 20, face = "bold"))
   )
@@ -1114,6 +1204,54 @@ ggsave("figures/outlier_removal_combined.png", p_combined,
        width = 14, height = 12, dpi = 300)
 ```
 
+```{r outlier-text}
+# ---- Kategorien zuordnen -----------------------------------------------------
+data_extract <- data_extract |>
+  mutate(when  = str_to_lower(str_trim(outlier_when)),
+         level = case_when(
+           is.na(when) | when == "" | str_detect(when, "not reported|unclear|n/?a") ~ "not reported",
+           str_detect(when, "trial")                                                ~ "trial level",
+           str_detect(when, "aggreg|subject|participant|mean|average")              ~ "after aggregation",
+           TRUE                                                                     ~ "other"
+         ))
+
+# Kontrolle: Rohwerte -> Kategorie (Muster ggf. anpassen, "other" sollte leer sein)
+data_extract |> count(when, level, sort = TRUE)
+
+# ---- Zusammenfassung ---------------------------------------------------------
+summ_level <- function(d) {
+  n_all <- nrow(d)
+  n_nr  <- sum(d$level == "not reported")
+  n_rep <- n_all - n_nr
+  tibble(n_all, n_nr, pct_nr = 100 * n_nr / n_all, n_rep,
+         n_tr  = sum(d$level == "trial level"),
+         pct_tr  = 100 * n_tr  / n_rep,
+         n_agg = sum(d$level == "after aggregation"),
+         pct_agg = 100 * n_agg / n_rep)
+}
+
+phys <- intersect(c("HR", "HRV", "orbicularis_oculi", "startle", "SCR", "SCL", "eye", "pupil"), names(data_extract))
+has_val <- function(v) !is.na(v) & str_trim(as.character(v)) != ""
+
+tot <- data_extract |> filter(if_any(all_of(phys), has_val)) |> summ_level()   # alle Studien
+scr <- data_extract |> filter(has_val(SCR))                 |> summ_level()   # nur SCR
+
+bind_rows(Total = tot, SCR = scr, .id = "subset")
+
+# ---- Text --------------------------------------------------------------------
+cat(sprintf(
+  "Across all studies, the reporting of transformation procedures was often insufficient: %d of %d studies (%.1f%%) did not specify whether transformations were applied at the trial level or after data aggregation for each subject. Where this information was provided (n = %d), transformations were predominantly applied at the trial level (%d studies, %.1f%%) rather than after aggregation (%d studies, %.1f%%). As a case example, for SCR, %d of %d studies (%.1f%%) did not report this information; among those that did (n = %d), %d (%.1f%%) applied transformations at the trial level and %d (%.1f%%) after aggregation.\n",
+  tot$n_nr, tot$n_all, tot$pct_nr, tot$n_rep, tot$n_tr, tot$pct_tr, tot$n_agg, tot$pct_agg,
+  scr$n_nr, scr$n_all, scr$pct_nr, scr$n_rep, scr$n_tr, scr$pct_tr, scr$n_agg, scr$pct_agg
+))
+```
+
+
+
+
+
+
+### Sample Descriptives
 ```{r results-descriptives}
 #TODO: check everything! many column were not approved in quality control
 #e.g., n_with_exclusions are now n_before_exclusion vs. n_after_exclusions (+ multiple entries)
@@ -1304,203 +1442,104 @@ of studies, code availability was not reported at all. Sharing was thus most
 frequent for materials and least frequent for analysis code, the resource most
 needed to reproduce the transformation and scoring pipelines described above.
 
-```{r sample-retensions}
-dat <- as.data.table(data_extract)
-study_col <- "doi"   # <- column that identifies the study (e.g. "ID", "study", "citation")
 
-phys <- c("HR", "HRV", "orbicularis_oculi", "startle", "SCR", "SCL", "eye", "pupil")
-phys <- phys[phys %in% names(dat)]
+### Sample retensions
+
+```{r retensions}
+library(data.table); library(patchwork)
+
+dat  <- as.data.table(data_extract)
+phys <- intersect(c("HR", "HRV", "orbicularis_oculi", "startle", "SCR", "SCL", "eye", "pupil"), names(dat))
+has_val <- function(v) !is.na(v) & trimws(as.character(v)) != ""
+num     <- function(x) as.numeric(gsub("[^0-9.]", "", x))
 
 # ---- Parse n_after_exclusion -------------------------------------------------
-# "SCR: 100; startle: 94"  -> one value per named measure
-# "88"                     -> assigned to the physio column(s) that are not NA
+# "SCR: 100; startle: 94" -> one value per named measure
+# "88"                    -> assigned to all physio columns that are filled
 parse_row <- function(i) {
   x <- as.character(dat$n_after_exclusion[i])
-  if (is.na(x) || trimws(x) == "") return(NULL)
-
-  # physio measures recorded in this study (anything other than NA / empty)
-  used <- phys[vapply(phys, function(p) {
-    v <- dat[[p]][i]
-    !is.na(v) && trimws(as.character(v)) != ""
-  }, logical(1))]
-
+  if (!has_val(x)) return(NULL)
   if (grepl(":", x)) {
-    parts <- trimws(strsplit(x, ";")[[1]])
-    parts <- parts[grepl(":", parts)]
-    nm  <- trimws(sub(":.*$", "", parts))
-    val <- as.numeric(gsub("[^0-9.]", "", sub("^.*:", "", parts)))
-    key <- phys[match(tolower(gsub(" ", "_", nm)), tolower(phys))]
-    if (anyNA(key))
-      warning("Row ", i, ": unmatched measure name(s): ",
-              paste(nm[is.na(key)], collapse = ", "))
-    out <- data.table(row_id = i, physio = key, n_after = val, ambiguous = FALSE)
-    return(out[!is.na(physio)])
+    parts <- grep(":", trimws(strsplit(x, ";")[[1]]), value = TRUE)
+    nm    <- trimws(sub(":.*$", "", parts))
+    key   <- phys[match(tolower(gsub(" ", "_", nm)), tolower(phys))]
+    if (anyNA(key)) warning("Row ", i, ": unmatched measure(s): ", paste(nm[is.na(key)], collapse = ", "))
+    return(data.table(row_id = i, physio = key, n_after = num(sub("^.*:", "", parts)), ambiguous = FALSE)[!is.na(physio)])
   }
-
-  val <- as.numeric(gsub("[^0-9.]", "", x))
-  if (length(used) == 0) {
-    warning("Row ", i, ": single number but no physio column filled; skipped.")
-    return(NULL)
-  }
-  data.table(row_id = i, physio = used, n_after = val,
-             ambiguous = length(used) > 1)
+  used <- phys[sapply(phys, function(p) has_val(dat[[p]][i]))]
+  if (!length(used)) { warning("Row ", i, ": single N but no physio column filled; skipped."); return(NULL) }
+  data.table(row_id = i, physio = used, n_after = num(x), ambiguous = length(used) > 1)
 }
 
-after <- rbindlist(lapply(seq_len(nrow(dat)), parse_row))
+d_ret <- merge(rbindlist(lapply(seq_len(nrow(dat)), parse_row)),
+               dat[, .(row_id = .I, study = as.character(doi), n_before = as.numeric(n_before_exclusion))],
+               by = "row_id")
 
-# ---- Combine with n_before_exclusion ----------------------------------------
-base <- dat[, .(row_id = .I,
-                study = as.character(get(study_col)),
-                n_before = as.numeric(n_before_exclusion))]
-d_ret <- merge(after, base, by = "row_id")
+if (any(d_ret$ambiguous)) { message("Single N applied to several measures (check!):")
+                            print(unique(d_ret[ambiguous == TRUE, .(study, physio, n_after)])) }
+if (any(d_ret$n_after > d_ret$n_before, na.rm = TRUE)) warning("n_after > n_before in some rows; capped.")
 
-# Single number that applies to several physio measures -> check manually
-if (any(d_ret$ambiguous)) {
-  message("Single N applied to several physio measures in these studies (check!):")
-  print(unique(d_ret[ambiguous == TRUE, .(study, physio, n_after)]))
-}
+d_ret[, `:=`(excluded  = pmax(n_before - n_after, 0),
+             retention = pmin(n_after / n_before, 1) * 100)]
 
-if (any(d_ret$n_after > d_ret$n_before, na.rm = TRUE)) {
-  warning("n_after > n_before in some rows; excluded set to 0 there.")
-}
+# ---- Retention per measure: M, SD, k ----------------------------------------
+ret_stats <- d_ret[is.finite(retention), .(M = round(mean(retention), 1), SD = round(sd(retention), 1), k = .N),
+                   by = physio][order(M)]
+ret_stats
+ret_lab <- setNames(sprintf("Retention: M = %.1f%%, SD = %.1f%%  (k = %d)", ret_stats$M, ret_stats$SD, ret_stats$k),
+                    ret_stats$physio)
 
-d_ret[, excluded := pmax(n_before - n_after, 0)]
-
-# Long format for stacking 
-long <- melt(d_ret, id.vars = c("study", "physio", "n_before"),
-             measure.vars = c("n_after", "excluded"),
+# ---- Long format -------------------------------------------------------------
+long <- melt(d_ret, id.vars = c("study", "physio", "n_before"), measure.vars = c("n_after", "excluded"),
              variable.name = "part", value.name = "n")
-long[, part := factor(part, levels = c("excluded", "n_after"),
-                      labels = c("Excluded", "Retained"))]   # Retained = left, Excluded = right
+long[, `:=`(part   = factor(part, c("excluded", "n_after"), c("Excluded", "Retained")),
+            study  = factor(study, unique(unique(long[, .(study, n_before)])[order(n_before)]$study)),
+            physio = factor(physio, intersect(phys, unique(physio))))]
 
-# Sort studies by n_before within each panel (free_y drops unused levels)
-ord <- unique(long[, .(study, n_before)])[order(n_before)]
-long[, study := factor(study, levels = unique(ord$study))]
-long[, physio := factor(physio, levels = phys[phys %in% unique(physio)])]
+# ---- Colours & labels (as in circle plots) -----------------------------------
+phys_present  <- sort(levels(long$physio))
+pal_meas      <- setNames(pal_lipari(length(phys_present)), phys_present)
+label_measure <- function(x) gsub("_", " ", sub("eye", "EYE tracking", sub("pupil", "PUPIL SIZE", sub("startle", "EMG startle", x))))
 
-library(patchwork)
-
-# ---- Naming and colours as in the circle plots --------------------------------
-phys_present <- sort(levels(long$physio))            # same alphabetical order as Measure levels
-pal_meas <- setNames(pal_lipari(length(phys_present)), phys_present)
-
-label_measure <- function(x) {
-  x <- gsub("eye",     "EYE tracking", x)
-  x <- gsub("pupil",   "PUPIL SIZE",   x)
-  x <- gsub("startle", "EMG startle",  x)
-  gsub("_", " ", x)
-}
-
-col_excluded <- "#D1352B"
-
-# ---- Plot ---------------------------------------------------------------------
-big   <- intersect(c("SCR", "startle"), phys_present)
-small <- setdiff(phys_present, big)
-
+# ---- Plot --------------------------------------------------------------------
 make_panel <- function(p) {
-  ggplot(long[physio == p], aes(x = n, y = study, fill = part)) +
-    geom_col(width = 0.8, color = NA) +
-    scale_fill_manual(values = c(Retained = unname(pal_meas[p]),
-                                 Excluded = col_excluded),
-                      drop = FALSE) +
+  ggplot(long[physio == p], aes(n, study, fill = part)) +
+    geom_col(width = 0.8) +
+    scale_fill_manual(values = c(Retained = unname(pal_meas[p]), Excluded = "#D1352B"), drop = FALSE) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.02))) +
     theme_minimal(base_size = 14, base_family = "Helvetica") +
-    theme(
-      axis.text.y = element_blank(),
-      axis.ticks = element_blank(),
-      panel.grid.major.y = element_blank(),
-      panel.grid.minor = element_blank(),
-      panel.grid.major.x = element_line(colour = "grey92", linewidth = 0.3),
-      legend.position = "none",
-      plot.title = element_text(face = "bold", size = 14, hjust = 0),
-      panel.border = element_blank()
-    ) +
-    labs(title = label_measure(p), x = "Number of participants", y = "Studies")
+        theme(axis.text.y        = element_blank(),
+          axis.ticks         = element_blank(),
+          axis.text.x        = element_text(size = 18),
+          axis.title         = element_text(size = 22),
+          panel.grid.major.y = element_blank(),
+          panel.grid.minor   = element_blank(),
+          panel.grid.major.x = element_line(colour = "grey92", linewidth = 0.3),
+          legend.position    = "none",
+          plot.title         = element_text(face = "bold", size = 22),
+          plot.subtitle      = element_text(size = 16, colour = "grey30", margin = margin(b = 6)))+
+    labs(title = label_measure(p), subtitle = ret_lab[[p]], x = "Number of participants", y = "Studies")
 }
 
-panels <- setNames(lapply(c(big, small), make_panel), c(big, small))
+big    <- intersect(c("SCR", "startle"), phys_present)
+small  <- setdiff(phys_present, big)
+panels <- lapply(setNames(c(big, small), c(big, small)), make_panel)
 
-top    <- wrap_plots(panels[big],   ncol = length(big))
-bottom <- wrap_plots(panels[small], ncol = 3)
-
-p_ret <- top / bottom + plot_layout(heights = c(2, 1))
+p_ret <- (wrap_plots(panels[big], ncol = length(big)) / wrap_plots(panels[small], ncol = 3) +
+            plot_layout(heights = c(2, 1))) +
+  plot_annotation(caption = "Retention = retained / N before exclusion; M and SD across studies (k = number of studies). Bars: retained (colour) and excluded (red).") &
+  theme(plot.caption = element_text(size = 10, colour = "grey40", hjust = 0))
 p_ret
 
-d_ret[, retention := pmin(n_after / n_before, 1) * 100]   # in Prozent, bei n_after > n_before auf 100 gedeckelt
-
-ret_summary <- d_ret[is.finite(retention),
-                     .(k            = .N,                       # Anzahl Studien
-                       retention.m  = mean(retention),
-                       retention.sd = sd(retention)),
-                     by = .(DV = physio)
-][order(retention.m)]
-
-# Formatierte Ausgabe (eine Nachkommastelle)
-ret_summary[, `:=`(retention.m  = round(retention.m, 1),
-                   retention.sd = round(retention.sd, 1))]
-
-
-
+dir.create("figures", showWarnings = FALSE)
+ggsave("figures/retention_per_measure.png", plot = p_ret,
+       width = 16, height = 12, dpi = 300, bg = "white")
 ```
 
-```{r retention-sd}
-# ---- Retention rate (%) per measure: M, SD, k --------------------------------
-ret_stats <- d_ret[is.finite(n_before) & n_before > 0,
-                   .(retention = pmin(n_after / n_before, 1) * 100),
-                   by = .(study, physio)
-][, .(M = mean(retention), SD = sd(retention), k = .N), by = physio]
 
-ret_lab <- setNames(
-  sprintf("Retention: M = %.1f%%, SD = %.1f%%  (k = %d)",
-          ret_stats$M, ret_stats$SD, ret_stats$k),
-  ret_stats$physio
-)
 
-# ---- Plot ---------------------------------------------------------------------
-big   <- intersect(c("SCR", "startle"), phys_present)
-small <- setdiff(phys_present, big)
 
-make_panel <- function(p) {
-  ggplot(long[physio == p], aes(x = n, y = study, fill = part)) +
-    geom_col(width = 0.8, color = NA) +
-    scale_fill_manual(values = c(Retained = unname(pal_meas[p]),
-                                 Excluded = col_excluded),
-                      drop = FALSE) +
-    scale_x_continuous(expand = expansion(mult = c(0, 0.02))) +
-    theme_minimal(base_size = 14, base_family = "Helvetica") +
-    theme(
-      axis.text.y        = element_blank(),
-      axis.ticks         = element_blank(),
-      panel.grid.major.y = element_blank(),
-      panel.grid.minor   = element_blank(),
-      panel.grid.major.x = element_line(colour = "grey92", linewidth = 0.3),
-      legend.position    = "none",
-      plot.title         = element_text(face = "bold", size = 14, hjust = 0),
-      plot.subtitle      = element_text(size = 10.5, colour = "grey30",
-                                        hjust = 0, margin = margin(b = 6)),
-      panel.border       = element_blank()
-    ) +
-    labs(title    = label_measure(p),
-         subtitle = ret_lab[[p]],
-         x = "Number of participants", y = "Studies")
-}
-
-panels <- setNames(lapply(c(big, small), make_panel), c(big, small))
-
-top    <- wrap_plots(panels[big],   ncol = length(big))
-bottom <- wrap_plots(panels[small], ncol = 3)
-
-p_ret <- (top / bottom + plot_layout(heights = c(2, 1))) +
-  plot_annotation(
-    caption = paste0("Retention = retained / N before exclusion, ",
-                     "M and SD across studies (k = number of studies). ",
-                     "Bars: retained (colour) and excluded (red).")
-  ) &
-  theme(plot.caption = element_text(size = 9, colour = "grey40", hjust = 0))
-
-p_ret
-```
-
+### Demographic Info
 ```{r demographic-info}
 library(gsheet)
 data_extract.original = gsheet2tbl('https://docs.google.com/spreadsheets/d/1In5IKFNKbVj4WJCawDu2xfr_0CJ3off3Nr5chBaoYYU/edit?gid=1869532958')
