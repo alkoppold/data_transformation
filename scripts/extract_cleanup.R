@@ -316,6 +316,7 @@ data_extract = data_extract %>% mutate(normality_how_category = case_when(
   normality_how == "Q-Q plots, Shapiro-Wilk test" ~ "visually & descriptively",
   normality_how %>% str_detect("test") ~ "statistical test",
   normality_how %>% str_detect("skewness") ~ "descriptively", #skewness and/or kurtosis
+  normality_how %>% str_detect("IQR") ~ "descriptively", #"presence of values > 3 IQR" is basically a check for long tails => similar to kurtosis => descriptive method
   T ~ normality_how
 )) %>% relocate(normality_how_category, .after = normality_how)
 
