@@ -393,6 +393,7 @@ data_extract %>% checkContent(statistical_test)
 #data_extract %>% filter(statistical_test %>% is.na()) %>% pull(doi)
 data_extract %>% filter(statistical_test == "multiple") %>% select(doi, statistical_test_details)
 
+#TODO copy to results
 data_extract.tests = data_extract %>% 
   relocate(statistical_test) %>% 
   #filter(statistical_test == "multiple") %>% #for testing
