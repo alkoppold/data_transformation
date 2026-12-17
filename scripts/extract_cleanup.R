@@ -413,8 +413,11 @@ data_extract.tests = data_extract %>%
                                  #statistical_test %>% str_detect("Welch") ~ "ttest", #(for unequal variances)
                                  ##statistical_test %>% str_detect("Welch") ~ "Welch ttest", #leave Welch test separate because it does not require homoscedasticity
                                  
-                                 statistical_test %>% str_detect("Whitney") ~ "ordinal ttest", #for independent samples (homoscedasticity not required due to rank transformation)
-                                 statistical_test %>% str_detect("Wilcoxon") ~ "ordinal ttest", #for paired samples
+                                 # statistical_test %>% str_detect("Whitney") ~ "ordinal ttest", #for independent samples (homoscedasticity not required due to rank transformation)
+                                 # statistical_test %>% str_detect("Wilcoxon") ~ "ordinal ttest", #for paired samples
+                                 #categorize ordinal ttests under parametric ttests
+                                 statistical_test %>% str_detect("Whitney") ~ "ttest", #for independent samples (homoscedasticity not required due to rank transformation)
+                                 statistical_test %>% str_detect("Wilcoxon") ~ "ttest", #for paired samples
                                  
                                  statistical_test %>% str_detect("regression") ~ "regression",
                                  
