@@ -559,7 +559,7 @@ data_extract %>% filter(outlier != "no") %>% checkContent(outlier_how)
 data_extract = data_extract %>% mutate(
   outlier_procedure = case_when(
     outlier_how %>% str_detect("SD") ~ "SD-based",
-    outlier_how %>% str_detect("Z") ~ "SD-based", #based on z-values is also SD-based
+    outlier_how %>% str_detect("Z") ~ "Z-based", #note: z-values are also SD-based but leave separate for now
     outlier_how %>% str_detect("IQR") ~ "IQR-based",
     outlier_how %>% str_detect("Mahalanobis") ~ "Mahalanobis Distance", #multivariate outlier procedure
     T ~ outlier_how),
