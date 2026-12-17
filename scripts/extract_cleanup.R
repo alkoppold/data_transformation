@@ -571,10 +571,20 @@ data_extract %>% filter(outlier != "no") %>% checkContent(outlier_procedure)
 #check "not reported" -> checked: in four studies, outlier are mentioned but the outlier criterion is not reported
 
 data_extract %>% filter(outlier != "no") %>% checkContent(outlier_parameter)
+data_extract %>% filter(outlier_parameter == "multiple") %>% select(doi, contains("outlier"))
 
 # Sanity check:
 data_extract %>% filter(outlier != "no", outlier_how %>% is.na()) %>% select(title, starts_with("outlier"))
 data_extract %>% filter(outlier != "no", outlier_how == "not reported") %>% select(title, starts_with("outlier"))
+
+#outlier long format
+data_extract.outlier = data_extract %>% separate_longer_delim(outlier_how, "; ") %>% 
+  mutate(outlier_parameter = outlier_how %>% str_extract_all("\\d*\\.?\\d+") %>% sapply(last)) #any number (including decimals, excluding minus sign) & only last match
+
+data_extract.outlier %>% filter(doi %in% {data_extract %>% filter(outlier_parameter == "multiple") %>% pull(doi)}) %>% select(doi, contains("outlier"))
+
+data_extract.outlier %>% filter(outlier != "no") %>% checkContent(outlier_procedure)
+data_extract.outlier %>% filter(outlier != "no") %>% checkContent(outlier_parameter)
 
 
 # * Rationale -------------------------------------------------------------
