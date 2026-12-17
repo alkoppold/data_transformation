@@ -600,5 +600,6 @@ sanity_check_dt_rationale_ref <- data_extract[which(data_extract$dt_rationale !=
 
 # Write to RDS ------------------------------------------------------------
 data_extract %>% write_rds("data/data_extract.rds")
-# data_extract.dv %>% write_rds("data/data_extract.dv.rds")
-# data_extract.tests %>% write_rds("data/data_extract.tests.rds")
+data_extract.dv %>% write_rds("data/data_extract.dv.rds")
+data_extract.tests %>% write_rds("data/data_extract.tests.rds")
+data_extract.outlier %>% write_rds("data/data_extract.outlier.rds")
