@@ -613,7 +613,7 @@ create_pie <- function(var_name) {
     ) +
     coord_polar(theta = "y") +
     xlim(c(-0.5, 1.5)) +
-    scale_fill_manual(values = c("#F67280","#F8B181" )) + #"#7fcd8d"
+    scale_fill_manual(values = c("#F67280","#6FC57A" )) + #"#7fcd8d"
     theme_void(base_size = 14, base_family = lit_font) +
     theme(
       legend.position = "right",
@@ -824,7 +824,7 @@ pie_spher <-  ggplot(df_long_spher, aes(ymax = ymax, ymin = ymin, xmax = 1, xmin
     ) +
     coord_polar(theta = "y") +
     xlim(c(-0.5, 1.5)) +
-    scale_fill_manual(values = c("#F67280","#F8B181" )) + #"#7fcd8d"
+    scale_fill_manual(values = c("#F67280","#6FC57A" )) + #"#7fcd8d"
     theme_void(base_size = 14, base_family = lit_font) +
     theme(
       legend.position = "right",
@@ -1528,7 +1528,7 @@ panels <- lapply(setNames(c(big, small), c(big, small)), make_panel)
 p_ret <- (wrap_plots(panels[big], ncol = length(big)) / wrap_plots(panels[small], ncol = 3) +
             plot_layout(heights = c(2, 1))) +
   plot_annotation(caption = "Retention = retained / N before exclusion; M and SD across studies (k = number of studies). Bars: retained (colour) and excluded (red).") &
-  theme(plot.caption = element_text(size = 10, colour = "grey40", hjust = 0))
+  theme(plot.caption = element_text(size = 14, colour = "grey40", hjust = 0))
 p_ret
 
 dir.create("figures", showWarnings = FALSE)
