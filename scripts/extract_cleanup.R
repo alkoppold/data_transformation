@@ -155,19 +155,19 @@ data_extract.transformation %>% checkContent(transformation, doi)
 
 
 
-# * * Transformation: Main vs. RC -----------------------------------------
+# * * Transformation: Normalizing vs. RC -----------------------------------------
 #TODO copy to results
 data_extract.transformation = data_extract.transformation %>% 
-  mutate(transformation_main = transformation %>% str_remove_all("(,\\s*)\\brc\\b|\\brc\\b(,\\s*)"), #remove "rc" with leading or trailing ", " (but not both leading AND trailing)
-         transformation_main = if_else(transformation_main == "rc", "rc only", transformation_main), #explicate that remaining "rc" in this column means that no other transformation has been applied
+  mutate(transformation_normalizing = transformation %>% str_remove_all("(,\\s*)\\brc\\b|\\brc\\b(,\\s*)"), #remove "rc" with leading or trailing ", " (but not both leading AND trailing)
+         transformation_normalizing = if_else(transformation_normalizing == "rc", "rc only", transformation_normalizing), #explicate that remaining "rc" in this column means that no other transformation has been applied
          transformation_rc = transformation %>% str_detect(fixed("rc"))) %>% 
-  relocate(transformation_main, transformation_rc, .after = transformation)
+  relocate(transformation_normalizing, transformation_rc, .after = transformation)
 
 #data_extract.transformation %>% select(starts_with("transformation")) %>% unique()
-data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_main, doi)
+data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_normalizing, doi)
 data_extract.transformation %>% filter(transformation != "not reported") %>% 
-  mutate(transformation_main_trunc = case_when(transformation_main %>% str_detect(",") ~ "multiple", T ~ transformation_main)) %>% 
-  checkContent(transformation_main_trunc, doi)
+  mutate(transformation_normalizing_trunc = case_when(transformation_normalizing %>% str_detect(",") ~ "multiple", T ~ transformation_normalizing)) %>% 
+  checkContent(transformation_normalizing_trunc, doi)
 
 data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_rc, doi)
 data_extract.transformation %>% filter(transformation != "not reported") %>% count(transformation_rc, DV) %>% 
