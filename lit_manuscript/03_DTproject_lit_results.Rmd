@@ -1007,7 +1007,7 @@ classify_transf <- function(x) {
   case_when(
     has_rc & !has_other ~ "rc",
     has_rc &  has_other ~ "both",
-    TRUE                ~ "non-linear"
+    TRUE                ~ "normalizing"
   )
 }
 
@@ -1048,7 +1048,7 @@ make_sankey2 <- function(label, transf_col, rationale_col = 49, data = data_extr
     return(NULL)
   }
 
-  d$category <- factor(d$category, levels = c("rc", "both", "non-linear"))
+  d$category <- factor(d$category, levels = c("rc", "both", "normalizing"))
 
   d_long <- make_long(d, transf, category, rationale_di)
   

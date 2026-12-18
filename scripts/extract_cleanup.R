@@ -154,20 +154,29 @@ data_extract.transformation = data_extract.dv %>% separate_longer_delim(transfor
 data_extract.transformation %>% checkContent(transformation, doi)
 
 
+data_extract.transformation %>% filter(transformation != "not reported") %>% 
+  filter(transformation %>% str_detect("z") | transformation == "t" | transformation %>% str_detect(", t")) %>% 
+  #checkContent(transformation, doi) #checking selection because str_detect("t") is too general
+  #select(DV, transformation, dt_specs) %>% filter(dt_specs != "not reported")
+  #count(DV, transformation) %>% mutate(p = n/sum(n)) %>% arrange(desc(n))
+  count(DV) %>% mutate(p = n/sum(n)) %>% arrange(desc(n)) %>% 
+  left_join(data_extract.transformation %>% count(DV) %>% rename(n_total = n)) %>% 
+  mutate(p = n / n_total) %>% arrange(desc(p))
 
-# * * Transformation: Main vs. RC -----------------------------------------
+
+# * * Transformation: Normalizing vs. RC -----------------------------------------
 #TODO copy to results
 data_extract.transformation = data_extract.transformation %>% 
-  mutate(transformation_main = transformation %>% str_remove_all("(,\\s*)\\brc\\b|\\brc\\b(,\\s*)"), #remove "rc" with leading or trailing ", " (but not both leading AND trailing)
-         transformation_main = if_else(transformation_main == "rc", "rc only", transformation_main), #explicate that remaining "rc" in this column means that no other transformation has been applied
+  mutate(transformation_normalizing = transformation %>% str_remove_all("(,\\s*)\\brc\\b|\\brc\\b(,\\s*)"), #remove "rc" with leading or trailing ", " (but not both leading AND trailing)
+         transformation_normalizing = if_else(transformation_normalizing == "rc", "rc only", transformation_normalizing), #explicate that remaining "rc" in this column means that no other transformation has been applied
          transformation_rc = transformation %>% str_detect(fixed("rc"))) %>% 
-  relocate(transformation_main, transformation_rc, .after = transformation)
+  relocate(transformation_normalizing, transformation_rc, .after = transformation)
 
 #data_extract.transformation %>% select(starts_with("transformation")) %>% unique()
-data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_main, doi)
+data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_normalizing, doi)
 data_extract.transformation %>% filter(transformation != "not reported") %>% 
-  mutate(transformation_main_trunc = case_when(transformation_main %>% str_detect(",") ~ "multiple", T ~ transformation_main)) %>% 
-  checkContent(transformation_main_trunc, doi)
+  mutate(transformation_normalizing_trunc = case_when(transformation_normalizing %>% str_detect(",") ~ "multiple", T ~ transformation_normalizing)) %>% 
+  checkContent(transformation_normalizing_trunc, doi)
 
 data_extract.transformation %>% filter(transformation != "not reported") %>% checkContent(transformation_rc, doi)
 data_extract.transformation %>% filter(transformation != "not reported") %>% count(transformation_rc, DV) %>% 
@@ -313,7 +322,7 @@ data_extract %>% filter(normality != "not reported") %>% checkContent(normality_
 
 # * * * normality_how_category --------------------------------------------
 data_extract = data_extract %>% mutate(normality_how_category = case_when(
-  normality_how == "Q-Q plots, Shapiro-Wilk test" ~ "visually & descriptively",
+  normality_how == "Q-Q plots, Shapiro-Wilk test" ~ "statistical test & visually",
   normality_how %>% str_detect("test") ~ "statistical test",
   normality_how %>% str_detect("skewness") ~ "descriptively", #skewness and/or kurtosis
   normality_how %>% str_detect("IQR") ~ "descriptively", #"presence of values > 3 IQR" is basically a check for long tails => similar to kurtosis => descriptive method
@@ -413,8 +422,11 @@ data_extract.tests = data_extract %>%
                                  #statistical_test %>% str_detect("Welch") ~ "ttest", #(for unequal variances)
                                  ##statistical_test %>% str_detect("Welch") ~ "Welch ttest", #leave Welch test separate because it does not require homoscedasticity
                                  
-                                 statistical_test %>% str_detect("Whitney") ~ "ordinal ttest", #for independent samples (homoscedasticity not required due to rank transformation)
-                                 statistical_test %>% str_detect("Wilcoxon") ~ "ordinal ttest", #for paired samples
+                                 # statistical_test %>% str_detect("Whitney") ~ "ordinal ttest", #for independent samples (homoscedasticity not required due to rank transformation)
+                                 # statistical_test %>% str_detect("Wilcoxon") ~ "ordinal ttest", #for paired samples
+                                 #categorize ordinal ttests under parametric ttests
+                                 statistical_test %>% str_detect("Whitney") ~ "ttest", #for independent samples (homoscedasticity not required due to rank transformation)
+                                 statistical_test %>% str_detect("Wilcoxon") ~ "ttest", #for paired samples
                                  
                                  statistical_test %>% str_detect("regression") ~ "regression",
                                  
@@ -556,7 +568,7 @@ data_extract %>% filter(outlier != "no") %>% checkContent(outlier_how)
 data_extract = data_extract %>% mutate(
   outlier_procedure = case_when(
     outlier_how %>% str_detect("SD") ~ "SD-based",
-    outlier_how %>% str_detect("Z") ~ "SD-based", #based on z-values is also SD-based
+    outlier_how %>% str_detect("Z") ~ "Z-based", #note: z-values are also SD-based but leave separate for now
     outlier_how %>% str_detect("IQR") ~ "IQR-based",
     outlier_how %>% str_detect("Mahalanobis") ~ "Mahalanobis Distance", #multivariate outlier procedure
     T ~ outlier_how),
@@ -568,10 +580,20 @@ data_extract %>% filter(outlier != "no") %>% checkContent(outlier_procedure)
 #check "not reported" -> checked: in four studies, outlier are mentioned but the outlier criterion is not reported
 
 data_extract %>% filter(outlier != "no") %>% checkContent(outlier_parameter)
+data_extract %>% filter(outlier_parameter == "multiple") %>% select(doi, contains("outlier"))
 
 # Sanity check:
 data_extract %>% filter(outlier != "no", outlier_how %>% is.na()) %>% select(title, starts_with("outlier"))
 data_extract %>% filter(outlier != "no", outlier_how == "not reported") %>% select(title, starts_with("outlier"))
+
+#outlier long format
+data_extract.outlier = data_extract %>% separate_longer_delim(outlier_how, "; ") %>% 
+  mutate(outlier_parameter = outlier_how %>% str_extract_all("\\d*\\.?\\d+") %>% sapply(last)) #any number (including decimals, excluding minus sign) & only last match
+
+data_extract.outlier %>% filter(doi %in% {data_extract %>% filter(outlier_parameter == "multiple") %>% pull(doi)}) %>% select(doi, contains("outlier"))
+
+data_extract.outlier %>% filter(outlier != "no") %>% checkContent(outlier_procedure)
+data_extract.outlier %>% filter(outlier != "no") %>% checkContent(outlier_parameter)
 
 
 # * Rationale -------------------------------------------------------------
@@ -587,5 +609,6 @@ sanity_check_dt_rationale_ref <- data_extract[which(data_extract$dt_rationale !=
 
 # Write to RDS ------------------------------------------------------------
 data_extract %>% write_rds("data/data_extract.rds")
-# data_extract.dv %>% write_rds("data/data_extract.dv.rds")
-# data_extract.tests %>% write_rds("data/data_extract.tests.rds")
+data_extract.dv %>% write_rds("data/data_extract.dv.rds")
+data_extract.tests %>% write_rds("data/data_extract.tests.rds")
+data_extract.outlier %>% write_rds("data/data_extract.outlier.rds")
