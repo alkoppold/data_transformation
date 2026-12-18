@@ -307,24 +307,43 @@ cat(sprintf("SCR was the most frequently used outcome measure, reported in %d of
 df <- data_extract %>% select(doi, `HR`:Range_correction_type, -dt_specs)
 n_total <- df %>% pull(doi) %>% unique() %>% length()
 
-# Step 1: Pivot to long format
-df_long <- df %>%
-  pivot_longer(cols = -doi, names_to = "measure", values_to = "transformation")
+# Step 1: Long format for entry "startle: baseline; SCR: mean_CS_response"
+df.dv = df %>% 
+  pivot_longer(HR:pupil, names_to = "DV", values_to = "transformation") %>% 
+  mutate(DV = DV %>% as_factor()) %>% #ensures that orbicularis is not dropped by count function (explicit 0)
+  filter(transformation %>% is.na() == F) %>% 
+  relocate(DV)
 
-# Add range correction type
-rc_info <- data_extract[ ,c("doi","Range_correction_type")]
-df_long <- merge(df_long, rc_info, by = "doi", all.x = TRUE)
-df_long$Range_correction_type[-grep("rc", df_long$transformation)] <- NA
+
+df_long = df.dv %>% 
+  separate_longer_delim(Range_correction_type, "; ") %>% 
+  mutate(DV2 = if_else(Range_correction_type %>% str_detect(":"), #if classifier is present
+                       Range_correction_type %>% str_remove_all(":.*$"), #remove everything after ":"
+                       DV)) %>% #otherwise: duplicate information from DV
+  relocate(DV2, .after = DV) %>% 
+  #filter(Range_correction_type %>% str_detect(":")) %>% 
+  mutate(Range_correction_type = Range_correction_type %>% str_remove_all("^.*:\\s*")) %>% #remove everything before ": "
+  #select(starts_with("DV"), Range_correction_type) %>% unique() %>% 
+  filter(DV2 %>% is.na() | DV == DV2)
+
+# # Step 1: Pivot to long format
+# df_long <- df %>%
+#   pivot_longer(cols = -doi, names_to = "measure", values_to = "transformation")
+# 
+# # Add range correction type
+# rc_info <- data_extract[ ,c("doi","Range_correction_type")]
+# df_long <- merge(df_long, rc_info, by = "doi", all.x = TRUE)
+# df_long$Range_correction_type[-grep("rc", df_long$transformation)] <- NA
 
 # Step 2: Now drop NAs
 df_long <- df_long %>%
   drop_na()
 
 counts <- df_long %>%
-  count(measure, Range_correction_type, drop = F) 
+  count(DV, Range_correction_type, drop = F) 
 
 df_wide <- counts %>%
-  pivot_wider(names_from = measure, values_from = n, values_fill = 0) %>%
+  pivot_wider(names_from = DV, values_from = n, values_fill = 0) %>%
   mutate(ID = paste0("T", row_number())) %>%
   relocate(ID)
 
@@ -655,26 +674,29 @@ ggsave("figures/coll_pies_plot.png", plot = coll_pies, width = 18, height = 6, d
 
 # Create normal_distribution bar plot with percentages
 # Panel B: How was normality checked?
+
+# Plot
 plot_normal_bar <- df_check %>%
-  filter(!is.na(normality)) %>%
-  count(normality) %>%
+  filter(!is.na(normality_how)) %>%
+  count(normality_how, normality_how_category) %>%
   mutate(percent = n / sum(n)) %>%
-  ggplot(aes(x = fct_reorder(normality, n), y = n, fill = normality)) +
+  ggplot(aes(x = fct_reorder(normality_how, n), y = n, fill = normality_how_category)) +
   scale_y_continuous(breaks = seq(0, 600, by = 100), limits = c(0, 600),
                      expand = expansion(mult = c(0, 0.1))) +
   geom_col(width = 0.7) +
   geom_text(aes(label = paste0(" (", round(percent * 100, digits = 1), "%)")),
             hjust = -0.1, size = 3.8) +
-  scale_fill_manual(values = pal_lipari(n_lev(df_check$normality))) +
+  scale_fill_manual(values = pal_lipari(n_lev(df_check$normality_how))) +
   coord_flip() +
   lit_theme +
   theme(
-    legend.position = "none",
+    legend.position = "bottom",
     axis.title.y = element_blank()
   ) +
   labs(
     title = "How was the normality checked?",
-    y = "Number of studies"
+    y = "Number of studies",
+    fill = "Category"
   )
 
 
