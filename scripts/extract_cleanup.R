@@ -158,7 +158,8 @@ data_extract.transformation %>% filter(transformation != "not reported") %>%
   filter(transformation %>% str_detect("z") | transformation == "t" | transformation %>% str_detect(", t")) %>% 
   #checkContent(transformation, doi) #checking selection because str_detect("t") is too general
   #select(DV, transformation, dt_specs) %>% filter(dt_specs != "not reported")
-  count(DV, transformation) %>% mutate(p = n/sum(n)) %>% arrange(desc(n))
+  #count(DV, transformation) %>% mutate(p = n/sum(n)) %>% arrange(desc(n))
+  count(DV) %>% mutate(p = n/sum(n)) %>% arrange(desc(n))
 
 
 # * * Transformation: Normalizing vs. RC -----------------------------------------
