@@ -1446,7 +1446,9 @@ needed to reproduce the transformation and scoring pipelines described above.
 ### Sample retensions
 
 ```{r retensions}
-library(data.table); library(patchwork)
+
+
+
 
 dat  <- as.data.table(data_extract)
 phys <- intersect(c("HR", "HRV", "orbicularis_oculi", "startle", "SCR", "SCL", "eye", "pupil"), names(dat))
